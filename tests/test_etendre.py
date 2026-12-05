@@ -54,6 +54,27 @@ class EtendreTest(Base):
         apres = max(iw / d["w"], ih / d["h"]) * d["zoom"]
         self.assertAlmostEqual(avant, apres, delta=0.003)
 
+    def test_image_collee_en_haut_recoit_le_decor_en_bas(self):
+        # même image que plus haut, mais recadrée tout en haut (cy = 0) : le haut reste l'image d'origine, le décor va en bas
+        image = Image.new("RGB", (1000, 800), (200, 50, 50))
+        r = self._appel(image, zoom=0.6, crop_y=0.0)
+        d = r.get_json()
+        self.assertEqual(r.status_code, 200, d)
+        self.assertEqual(d["w"], 1000)
+        self.assertGreater(d["h"], 800)
+        res = Image.open(Path(self.tmp.name) / d["url"].rsplit("/", 1)[1])
+        a = np.asarray(res)
+        self.assertLess(int(np.abs(a[2].astype(int) - (200, 50, 50)).max()), 12)                  # haut : image d'origine
+        self.assertLess(int(np.abs(a[-2].astype(int) - (10, 200, 30)).max()), 12)                 # bas : décor inventé
+
+    def test_debord_negatif_en_dezoom(self):
+        import app as A
+        marge = A.cover_overflow((1000, 800), "standard", 0.6)
+        self.assertGreater(marge[0], 0)                       # largeur : l'image déborde encore du cadre
+        self.assertLess(marge[1], 0)                          # hauteur : dézoom, il faut inventer du décor
+        self.assertLess(A.cover_overflow((1000, 800), "standard", 0.4)[0], 0)   # à 40 %, les deux axes sont en dézoom
+        self.assertGreater(A.cover_overflow((1000, 800), "standard", 1.5)[0], 0)
+
     def test_rien_ne_manque(self):
         r = self._appel(Image.new("RGB", (600, 900), (1, 2, 3)), zoom=1.0)
         self.assertTrue(r.get_json()["rien"])

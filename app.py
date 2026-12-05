@@ -449,12 +449,14 @@ def _clamp_zoom(value):
 
 
 def cover_overflow(size, border_style, zoom=1.0):
-    """Combien de pixels (sur 1000x1500) l'image dépasse du cadre une fois agrandie: c'est la marge de recadrage"""
+    """Marge de déplacement de l'image dans le cadre, en pixels (sur 1000x1500).
+    Positif = l'image dépasse du cadre (on peut la pousser pour voir ses bords).
+    Négatif = dézoom : l'image est plus petite que le cadre, la place libre se répartit selon le recadrage (bandes à inventer)."""
     border = _bordure(border_style)
     iw, ih = IMG_WIDTH - 2 * border, IMG_HEIGHT - 2 * border
     sw, sh = size
     scale = max(iw / sw, ih / sh) * _clamp_zoom(zoom)
-    return [round(max(0.0, sw * scale - iw), 1), round(max(0.0, sh * scale - ih), 1)]
+    return [round(sw * scale - iw, 1), round(sh * scale - ih, 1)]
 
 
 def _clamp01(value, default=0.5):
@@ -514,8 +516,9 @@ def compose_poster(
             canvas = poster.filter(ImageFilter.GaussianBlur(40)).point(lambda v: int(v * 0.6))
         else:
             canvas = Image.new("RGB", (inner_w, inner_h))
-        ox = round(-(nw - inner_w) * cx) if nw >= inner_w else (inner_w - nw) // 2
-        oy = round(-(nh - inner_h) * cy) if nh >= inner_h else (inner_h - nh) // 2
+        # même règle dans les deux sens : 0 = collé à gauche/en haut, 1 = collé à droite/en bas (dézoom compris)
+        ox = round((inner_w - nw) * cx)
+        oy = round((inner_h - nh) * cy)
         canvas.paste(resized, (ox, oy))
         poster = canvas
 
@@ -987,13 +990,17 @@ def api_etendre():
     manque_y = max(0.0, ih / echelle - sh)
     if manque_x < 2 and manque_y < 2:
         return jsonify({"rien": True, "message": "Rien ne manque : l'image remplit déjà le cadre à ce zoom."})
-    a, b = int(round(manque_x / 2)), int(round(manque_y / 2))        # moitié de chaque côté, comme l'aperçu centre l'image
-    nw, nh = sw + 2 * a, sh + 2 * b
+    # le décor est ajouté là où l'image laisse de la place, selon le recadrage choisi (0 = image collée à gauche/en haut)
+    gauche = int(np.ceil(manque_x * cx)) if manque_x >= 2 else 0
+    droite = int(np.ceil(manque_x * (1 - cx))) if manque_x >= 2 else 0
+    haut = int(np.ceil(manque_y * cy)) if manque_y >= 2 else 0
+    bas = int(np.ceil(manque_y * (1 - cy))) if manque_y >= 2 else 0
+    nw, nh = sw + gauche + droite, sh + haut + bas
     part = max(manque_x / max(sw, 1), manque_y / max(sh, 1))
     if part > 0.8:
         return jsonify({"error": "Il manquerait plus de 80 % de l'image : choisis une image plus grande ou un zoom plus grand."}), 422
     try:
-        resultat = _agrandir_avec_decor(img, (a, b, a, b))
+        resultat = _agrandir_avec_decor(img, (gauche, haut, droite, bas))
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 503
     except Exception as e:
@@ -3093,11 +3100,12 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
                 if (!drag) return;
                 const clamp = (v) => Math.min(1, Math.max(0, v));
                 // pousser le poster vers la droite = montrer plus de sa partie gauche
-                if (previewOverflow[0] > 1) {
+                // (aussi en dézoom : la marge est négative, la formule reste juste et l'image suit le doigt)
+                if (Math.abs(previewOverflow[0]) > 1) {
                     const v = clamp(drag.cx - (ev.clientX - drag.x) * drag.scale / previewOverflow[0]);
                     document.getElementById('cropX').value = Math.round(v * 100);
                 }
-                if (previewOverflow[1] > 1) {
+                if (Math.abs(previewOverflow[1]) > 1) {
                     const v = clamp(drag.cy - (ev.clientY - drag.y) * drag.scale / previewOverflow[1]);
                     document.getElementById('cropY').value = Math.round(v * 100);
                 }
@@ -4071,7 +4079,7 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
                 document.dispatchEvent(new CustomEvent('apercu', {detail: url}));
                 previewOverflow = lire('X-Apercu-Debord', [0, 0]);
                 afficherTailles(lire('X-Apercu-Lignes', []));
-                previewDiv.classList.toggle('draggable', previewOverflow[0] > 1 || previewOverflow[1] > 1);
+                previewDiv.classList.toggle('draggable', Math.abs(previewOverflow[0]) > 1 || Math.abs(previewOverflow[1]) > 1);
                 // plus de message « Aperçu généré » : l'image suffit, et la bulle cachait le petit aperçu au téléphone
             } catch (err) {
                 showMessage('Erreur: ' + err.message, 'error');

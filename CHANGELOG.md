@@ -3,6 +3,14 @@
 La version affichée est « 1.0 » suivie du nombre de mises à jour depuis le passage en 1.0 (et de l'empreinte du commit).
 L'historique d'avant ce fichier se lit dans les commits du dépôt.
 
+## 5 décembre 2026
+- 🔍 **Recadrage : on peut réduire l'image sous la taille du cadre et la déplacer quand même.** Avant, dès qu'on zoomait moins (image plus petite que le cadre), l'image restait bloquée au centre : les curseurs gauche/droite et haut/bas ne faisaient plus rien et le glisser au doigt était désactivé. Maintenant :
+  - la position compte aussi en dézoom : l'image se déplace dans le cadre (collée à gauche, au milieu ou à droite ; en haut, au milieu ou en bas), les bandes floues suivent ;
+  - le glisser au doigt et les curseurs marchent dans les deux sens ;
+  - « ✨ Inventer le décor qui manque » ajoute le décor exactement là où l'image laisse de la place, selon le recadrage choisi (et non plus à parts égales). Un poster collé en haut reçoit son décor en bas, et son haut reste l'image d'origine.
+  - Route `/api/etendre` et aperçu (`compose_poster`, `cover_overflow`) : le débord envoyé à la page est maintenant signé (négatif en dézoom).
+  - Tests : `tests/test_etendre.py` (décor en bas quand l'image est collée en haut, débord négatif en dézoom).
+
 ## 13 novembre 2026
 - 🩹 **Combler un texte avec une 2ᵉ image : le résultat est enfin propre** (essayé sur le poster d'Arena tome 1 avec l'image du personnage). Quatre défauts corrigés :
   - **Un PNG détouré (personnage seul, fond transparent) garde sa transparence.** Avant, l'envoi aplatissait le fond sur du blanc et le comblage recopiait ce blanc comme du décor. Maintenant la copie transparente est gardée à côté (`<nom>.png`, nettoyée après 7 jours) et seuls les pixels du dessin servent ; les points de repère ne sont pas pris sur la silhouette.
