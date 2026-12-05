@@ -466,6 +466,15 @@ def _clamp01(value, default=0.5):
         return default
 
 
+def _clamp_pan(value):
+    """Décalage libre de l'image, en fraction du poster complet (0 = pas décalée, ±1 = un poster entier). Sert à déplacer le poster
+    même quand il remplit déjà le cadre : le vide apparu est rempli en flou, puis « Inventer le décor » le remplace."""
+    try:
+        return min(max(float(value), -1.0), 1.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 @lru_cache(maxsize=8)
 def _degrade(border_width: int) -> Image.Image:
     """Dégradé noir de l'intérieur du cadre (courbe du PSD), calculé une fois par épaisseur de cadre."""
@@ -490,7 +499,9 @@ def compose_poster(
     crop_x: float = 0.5,       # 0 = bord gauche, 1 = bord droit (utile si l'image est trop large)
     crop_y: float = 0.5,       # 0 = haut, 1 = bas (utile si l'image est trop haute)
     zoom: float = 1.0,         # 1 = l'image remplit le cadre; >1 = zoom avant; <1 = dézoom (bords flous)
-    rapport: list = None       # si fourni : taille réelle de chaque ligne (alerte « titre trop long » de la page)
+    rapport: list = None,      # si fourni : taille réelle de chaque ligne (alerte « titre trop long » de la page)
+    pan_x: float = 0.0,        # décalage libre en fraction du cadre (même sans zoom ; le vide est rempli en flou)
+    pan_y: float = 0.0
 ) -> Image.Image:
     """
     Compose l'image finale (1000x1500) :
@@ -505,20 +516,21 @@ def compose_poster(
     inner_h = IMG_HEIGHT - (border_width * 2)
 
     cx, cy, zoom = _clamp01(crop_x), _clamp01(crop_y), _clamp_zoom(zoom)
+    px, py = _clamp_pan(pan_x), _clamp_pan(pan_y)
     src = poster_image.convert("RGB")
     poster = ImageOps.fit(src, (inner_w, inner_h), method=Image.Resampling.LANCZOS, centering=(cx, cy))
-    if abs(zoom - 1.0) > 0.005:
+    if abs(zoom - 1.0) > 0.005 or px or py:
         scale = max(inner_w / src.width, inner_h / src.height) * zoom
         nw, nh = max(1, round(src.width * scale)), max(1, round(src.height * scale))
         resized = src.resize((nw, nh), Image.Resampling.LANCZOS)
-        if nw < inner_w or nh < inner_h:
-            # dézoom: les zones vides sont remplies par l'image elle-même, agrandie, floutée et assombrie
+        # même règle dans les deux sens : 0 = collé à gauche/en haut, 1 = collé à droite/en bas, plus le décalage libre
+        ox = round((inner_w - nw) * cx + px * IMG_WIDTH)
+        oy = round((inner_h - nh) * cy + py * IMG_HEIGHT)
+        if ox < 0 or oy < 0 or ox + nw > inner_w or oy + nh > inner_h:
+            # le cadre n'est plus rempli : le vide est rempli par l'image elle-même, agrandie, floutée et assombrie
             canvas = poster.filter(ImageFilter.GaussianBlur(40)).point(lambda v: int(v * 0.6))
         else:
             canvas = Image.new("RGB", (inner_w, inner_h))
-        # même règle dans les deux sens : 0 = collé à gauche/en haut, 1 = collé à droite/en bas (dézoom compris)
-        ox = round((inner_w - nw) * cx)
-        oy = round((inner_h - nh) * cy)
         canvas.paste(resized, (ox, oy))
         poster = canvas
 
@@ -980,23 +992,25 @@ def api_etendre():
         return jsonify({"error": "Impossible de charger l'image"}), 400
     img = img.convert("RGB")
     cx, cy, zoom = _clamp01(data.get("crop_x", 0.5)), _clamp01(data.get("crop_y", 0.5)), _clamp_zoom(data.get("zoom", 1.0))
+    px, py = _clamp_pan(data.get("pan_x", 0)), _clamp_pan(data.get("pan_y", 0))
     iw = IMG_WIDTH - 2 * _bordure(data.get("border_style"))
     ih = IMG_HEIGHT - 2 * _bordure(data.get("border_style"))
     if max(img.size) > 2400:                      # inutile d'inventer en très haute définition : le poster fini fait 1000 px
         img.thumbnail((2400, 2400), Image.Resampling.LANCZOS)
     sw, sh = img.size
     echelle = max(iw / sw, ih / sh) * zoom
-    manque_x = max(0.0, iw / echelle - sw)        # largeur / hauteur manquantes, en pixels de l'image
-    manque_y = max(0.0, ih / echelle - sh)
-    if manque_x < 2 and manque_y < 2:
-        return jsonify({"rien": True, "message": "Rien ne manque : l'image remplit déjà le cadre à ce zoom."})
-    # le décor est ajouté là où l'image laisse de la place, selon le recadrage choisi (0 = image collée à gauche/en haut)
-    gauche = int(np.ceil(manque_x * cx)) if manque_x >= 2 else 0
-    droite = int(np.ceil(manque_x * (1 - cx))) if manque_x >= 2 else 0
-    haut = int(np.ceil(manque_y * cy)) if manque_y >= 2 else 0
-    bas = int(np.ceil(manque_y * (1 - cy))) if manque_y >= 2 else 0
+    # où tombe l'image dans le cadre (en pixels du cadre) : 0 = collée à gauche/en haut, plus le décalage libre
+    ox = (iw - sw * echelle) * cx + px * IMG_WIDTH
+    oy = (ih - sh * echelle) * cy + py * IMG_HEIGHT
+    # le vide à combler de chaque côté, en pixels de l'image
+    gauche = int(np.ceil(max(0.0, ox) / echelle))
+    droite = int(np.ceil(max(0.0, iw - (ox + sw * echelle)) / echelle))
+    haut = int(np.ceil(max(0.0, oy) / echelle))
+    bas = int(np.ceil(max(0.0, ih - (oy + sh * echelle)) / echelle))
+    if gauche + droite < 2 and haut + bas < 2:
+        return jsonify({"rien": True, "message": "Rien ne manque : l'image remplit déjà le cadre à cette place."})
     nw, nh = sw + gauche + droite, sh + haut + bas
-    part = max(manque_x / max(sw, 1), manque_y / max(sh, 1))
+    part = max((gauche + droite) / max(sw, 1), (haut + bas) / max(sh, 1))
     if part > 0.8:
         return jsonify({"error": "Il manquerait plus de 80 % de l'image : choisis une image plus grande ou un zoom plus grand."}), 422
     try:
@@ -1006,14 +1020,23 @@ def api_etendre():
     except Exception as e:
         logger.exception("Erreur pendant l'ajout de décor")
         return jsonify({"error": f"Impossible d'inventer le décor : {e}"}), 500
-    # même cadrage qu'avant : l'échelle d'affichage reste « echelle » ; sur un axe qui était trop petit, l'image remplit maintenant juste le cadre
+    # même échelle d'affichage ; la nouvelle image couvre le cadre et garde la même place (nouveau recadrage calculé)
     base = max(iw / nw, ih / nh)
     nouveau_zoom = _clamp_zoom(echelle / base)
+
+    def _nouveau_cadrage(o, avant, taille_cadre, taille_image):
+        # o : décalage de l'image dans le cadre ; après l'ajout, l'image commence `avant` pixels plus à gauche/haut
+        o2 = o - avant * echelle
+        marge = taille_image * echelle - taille_cadre
+        return 0.5 if marge < 0.5 else min(1.0, max(0.0, -o2 / marge))
+
+    nouveau_cx = _nouveau_cadrage(ox, gauche, iw, nw)
+    nouveau_cy = _nouveau_cadrage(oy, haut, ih, nh)
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     name = uuid.uuid4().hex + ".jpg"
     resultat.save(os.path.join(UPLOAD_DIR, name), quality=95)
     return jsonify({"url": UPLOAD_URL_PREFIX + name, "w": nw, "h": nh, "zoom": round(nouveau_zoom, 4),
-                    "crop_x": 0.5 if manque_x >= 2 else cx, "crop_y": 0.5 if manque_y >= 2 else cy,
+                    "crop_x": round(nouveau_cx, 4), "crop_y": round(nouveau_cy, 4), "pan_x": 0, "pan_y": 0,
                     "part": round(100 * part), "message": f"Décor ajouté ({round(100 * part)} % de l'image)."})
 
 
@@ -1128,7 +1151,7 @@ def api_preview():
             text_layer_4=text_4,
             text_layer_5=text_5,
             season_number=season,
-            crop_x=data.get("crop_x", 0.5),
+            crop_x=data.get("crop_x", 0.5), pan_x=data.get("pan_x", 0), pan_y=data.get("pan_y", 0),
             crop_y=data.get("crop_y", 0.5),
             zoom=data.get("zoom", 1.0),
             rapport=lignes
@@ -1271,7 +1294,7 @@ def api_save():
             text_layer_4=text_4,
             text_layer_5=text_5,
             season_number=season,
-            crop_x=data.get("crop_x", 0.5),
+            crop_x=data.get("crop_x", 0.5), pan_x=data.get("pan_x", 0), pan_y=data.get("pan_y", 0),
             crop_y=data.get("crop_y", 0.5),
             zoom=data.get("zoom", 1.0)
         )
@@ -2803,6 +2826,7 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
                         <input type="range" id="cropX" min="0" max="100" value="50" />
                         <label for="cropY">↑ haut / bas ↓</label>
                         <input type="range" id="cropY" min="0" max="100" value="50" />
+                        <input type="hidden" id="panX" value="0" /><input type="hidden" id="panY" value="0" />
                         <label for="zoom">🔍 Zoom : <span id="zoomVal">100</span> % <small>(molette sur l'image possible)</small></label>
                         <input type="range" id="zoom" min="50" max="300" value="100" />
                         <button type="button" class="secondary" id="cropReset">Recentrer / zoom 100 %</button>
@@ -3056,10 +3080,22 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
             const doigts = new Map();
             let drag = null, pince = null, appuiLong = null;
             const zoomEl = document.getElementById('zoom');
+            // Déplacer l'image de dImg (en pixels du poster) : d'abord avec le recadrage (tant qu'il reste de la marge),
+            // le reste avec le décalage libre. S = marge du recadrage (négative en dézoom), ox = -S * cx + pan * taille du poster.
+            const placerAxe = (cx0, pan0, S, taille, dImg) => {
+                const cible = -S * cx0 + pan0 * taille + dImg;
+                let cx = cx0, pan = pan0;
+                if (Math.abs(S) > 1) cx = Math.min(1, Math.max(0, -(cible - pan0 * taille) / S));
+                const reste = cible - (-S * cx + pan0 * taille);
+                if (Math.abs(reste) > 0.01) pan = Math.min(1, Math.max(-1, pan0 + reste / taille));
+                return {cx, pan};
+            };
             const debut = (ev, img) => ({
                 x: ev.clientX, y: ev.clientY,
                 cx: document.getElementById('cropX').value / 100,
                 cy: document.getElementById('cropY').value / 100,
+                px: Number(document.getElementById('panX').value) || 0,
+                py: Number(document.getElementById('panY').value) || 0,
                 scale: 1000 / img.getBoundingClientRect().width
             });
             const ecart = () => { const [a, b] = [...doigts.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; };
@@ -3100,15 +3136,13 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
                 if (!drag) return;
                 const clamp = (v) => Math.min(1, Math.max(0, v));
                 // pousser le poster vers la droite = montrer plus de sa partie gauche
-                // (aussi en dézoom : la marge est négative, la formule reste juste et l'image suit le doigt)
-                if (Math.abs(previewOverflow[0]) > 1) {
-                    const v = clamp(drag.cx - (ev.clientX - drag.x) * drag.scale / previewOverflow[0]);
-                    document.getElementById('cropX').value = Math.round(v * 100);
-                }
-                if (Math.abs(previewOverflow[1]) > 1) {
-                    const v = clamp(drag.cy - (ev.clientY - drag.y) * drag.scale / previewOverflow[1]);
-                    document.getElementById('cropY').value = Math.round(v * 100);
-                }
+                // le poster suit le doigt, même sans zoom : la marge du recadrage d'abord, puis le décalage libre
+                const x = placerAxe(drag.cx, drag.px, previewOverflow[0], 1000, (ev.clientX - drag.x) * drag.scale);
+                document.getElementById('cropX').value = Math.round(x.cx * 100);
+                document.getElementById('panX').value = x.pan.toFixed(4);
+                const y = placerAxe(drag.cy, drag.py, previewOverflow[1], 1500, (ev.clientY - drag.y) * drag.scale);
+                document.getElementById('cropY').value = Math.round(y.cx * 100);
+                document.getElementById('panY').value = y.pan.toFixed(4);
                 generatePreview(true);
             });
             const stop = (ev) => {
@@ -3131,6 +3165,8 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
         document.getElementById('cropReset').addEventListener('click', () => {
             document.getElementById('cropX').value = 50;
             document.getElementById('cropY').value = 50;
+            document.getElementById('panX').value = 0;
+            document.getElementById('panY').value = 0;
             document.getElementById('zoom').value = 100;
             document.getElementById('zoomVal').textContent = '100';
             generatePreview();
@@ -3375,6 +3411,7 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
             const cx = document.getElementById('cropX'), cy = document.getElementById('cropY'), z = document.getElementById('zoom');
             cx.value = Math.round(p.crop_x * 100);
             cy.value = Math.round(p.crop_y * 100);
+            document.getElementById('panX').value = 0; document.getElementById('panY').value = 0;   // un cadrage conseillé repart centré
             z.value = Math.round(p.zoom * 100);
             document.getElementById('zoomVal').textContent = z.value;
             document.querySelectorAll('#cohPropo button').forEach(b => b.classList.toggle('applique', b.dataset.mode === p.mode));
@@ -3427,10 +3464,13 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
         let etendrePrecedent = null;
         function etendreAppliquer(d) {
             etendrePrecedent = {poster: selectedPoster, cropX: document.getElementById('cropX').value, cropY: document.getElementById('cropY').value,
+                                panX: document.getElementById('panX').value, panY: document.getElementById('panY').value,
                                 zoom: document.getElementById('zoom').value};
             selectedPoster = {url: d.url, lang: '', upload: true};
             document.getElementById('cropX').value = Math.round(d.crop_x * 100);
             document.getElementById('cropY').value = Math.round(d.crop_y * 100);
+            document.getElementById('panX').value = d.pan_x || 0;
+            document.getElementById('panY').value = d.pan_y || 0;
             document.getElementById('zoom').value = Math.round(d.zoom * 100);
             document.getElementById('zoomVal').textContent = Math.round(d.zoom * 100);
             document.getElementById('etendreAnnuler').hidden = false;
@@ -3463,6 +3503,7 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
                 const res = await fetch('/api/etendre', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({
                     poster_url: selectedPoster.url, border_style: styleCadre(),
                     crop_x: document.getElementById('cropX').value / 100, crop_y: document.getElementById('cropY').value / 100,
+                    pan_x: document.getElementById('panX').value, pan_y: document.getElementById('panY').value,
                     zoom: document.getElementById('zoom').value / 100})});
                 const d = await res.json();
                 if (d.error) { etendreMessage('❌ ' + d.error); return; }
@@ -3480,6 +3521,8 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
             selectedPoster = etendrePrecedent.poster;
             document.getElementById('cropX').value = etendrePrecedent.cropX;
             document.getElementById('cropY').value = etendrePrecedent.cropY;
+            document.getElementById('panX').value = etendrePrecedent.panX;
+            document.getElementById('panY').value = etendrePrecedent.panY;
             document.getElementById('zoom').value = etendrePrecedent.zoom;
             document.getElementById('zoomVal').textContent = etendrePrecedent.zoom;
             etendrePrecedent = null;
@@ -3497,7 +3540,7 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
 
         // ===== Mise en page mémorisée : reprendre un poster plus tard =====
         const LAYOUT_CHECKS = ['cadreOn', 'showGradient', 'text1Enabled', 'text2Enabled', 'text3Enabled', 'text4Enabled', 'text5Enabled', 'seasonEnabled', 'seasonSpecial'];
-        const LAYOUT_VALUES = ['text1', 'text2', 'text3', 'text4', 'text5', 'season', 'cropX', 'cropY', 'zoom', 'cadrePx'];
+        const LAYOUT_VALUES = ['text1', 'text2', 'text3', 'text4', 'text5', 'season', 'cropX', 'cropY', 'panX', 'panY', 'zoom', 'cadrePx'];
         function captureLayout() {
             const l = {poster: selectedPoster, checks: {}, values: {}};
             LAYOUT_CHECKS.forEach(id => { l.checks[id] = document.getElementById(id).checked; });
@@ -3513,6 +3556,7 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
                 l.checks = Object.assign({}, l.checks, {cadreOn: true});
             }
             Object.entries(l.checks || {}).forEach(([id, v]) => { const el = document.getElementById(id); if (el) el.checked = !!v; });
+            document.getElementById('panX').value = 0; document.getElementById('panY').value = 0;      // mises en page sans décalage : centrées
             Object.entries(l.values || {}).forEach(([id, v]) => { const el = document.getElementById(id); if (el) { el.value = v; el.dispatchEvent(new Event('input')); } });
             const en = document.getElementById('seasonEnabled');
             document.getElementById('season').disabled = !en.checked || document.getElementById('seasonSpecial').checked;
@@ -4059,6 +4103,7 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
                         season: seasonForPoster(),
                         crop_x: document.getElementById('cropX').value / 100,
                         crop_y: document.getElementById('cropY').value / 100,
+                        pan_x: document.getElementById('panX').value, pan_y: document.getElementById('panY').value,
                         zoom: document.getElementById('zoom').value / 100
                     })
                 });
@@ -4079,7 +4124,7 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
                 document.dispatchEvent(new CustomEvent('apercu', {detail: url}));
                 previewOverflow = lire('X-Apercu-Debord', [0, 0]);
                 afficherTailles(lire('X-Apercu-Lignes', []));
-                previewDiv.classList.toggle('draggable', Math.abs(previewOverflow[0]) > 1 || Math.abs(previewOverflow[1]) > 1);
+                previewDiv.classList.add('draggable');                       // toujours déplaçable, même sans zoom
                 // plus de message « Aperçu généré » : l'image suffit, et la bulle cachait le petit aperçu au téléphone
             } catch (err) {
                 showMessage('Erreur: ' + err.message, 'error');
@@ -4114,6 +4159,7 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
                         season: seasonForPoster(),
                         crop_x: document.getElementById('cropX').value / 100,
                         crop_y: document.getElementById('cropY').value / 100,
+                        pan_x: document.getElementById('panX').value, pan_y: document.getElementById('panY').value,
                         zoom: document.getElementById('zoom').value / 100
                     })
                 });

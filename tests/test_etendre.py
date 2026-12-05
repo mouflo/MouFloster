@@ -75,6 +75,31 @@ class EtendreTest(Base):
         self.assertLess(A.cover_overflow((1000, 800), "standard", 0.4)[0], 0)   # à 40 %, les deux axes sont en dézoom
         self.assertGreater(A.cover_overflow((1000, 800), "standard", 1.5)[0], 0)
 
+    def test_decalage_sans_zoom_laisse_du_vide_et_inventer_le_remplit(self):
+        # poster exactement au format du cadre, zoom 100 % : on le pousse de 10 % vers la droite
+        image = Image.new("RGB", (1000, 1500), (200, 50, 50))
+        r = self._appel(image, zoom=1.0, pan_x=0.1)
+        d = r.get_json()
+        self.assertEqual(r.status_code, 200, d)
+        self.assertGreater(d["w"], 1080)                                       # du décor a été ajouté à gauche
+        self.assertLess(d["w"], 1110)
+        self.assertLess(d["crop_x"], 0.02)                                     # l'image commence bien à gauche du nouveau cadre
+        res = Image.open(Path(self.tmp.name) / d["url"].rsplit("/", 1)[1])
+        a = np.asarray(res)
+        self.assertLess(int(np.abs(a[700, 2].astype(int) - (10, 200, 30)).max()), 12)     # gauche : décor inventé
+        self.assertLess(int(np.abs(a[700, -3].astype(int) - (200, 50, 50)).max()), 12)    # droite : image d'origine
+
+    def test_decalage_sans_zoom_rendu_flou_dans_le_vide(self):
+        import app as A
+        rouge = Image.new("RGB", (1000, 1500), (255, 0, 0))
+        sans = A.compose_poster(rouge, "standard", False, crop_x=0.5, crop_y=0.5, zoom=1.0)
+        avec = A.compose_poster(rouge, "standard", False, crop_x=0.5, crop_y=0.5, zoom=1.0, pan_x=0.1)
+        self.assertEqual(sans.getpixel((500, 700)), (255, 0, 0))
+        self.assertEqual(avec.getpixel((500, 700)), (255, 0, 0))              # le poster est toujours là
+        bord = avec.getpixel((30, 700))                                        # le vide à gauche : flou assombri, pas blanc
+        self.assertLess(bord[0], 200)
+        self.assertGreater(bord[0], 50)
+
     def test_rien_ne_manque(self):
         r = self._appel(Image.new("RGB", (600, 900), (1, 2, 3)), zoom=1.0)
         self.assertTrue(r.get_json()["rien"])
