@@ -140,8 +140,11 @@
   ['click', 'keydown', 'change', 'submit', 'touchend'].forEach(function (t) {
     document.addEventListener(t, function () { dernierGeste = Date.now(); }, true);
   });
+  // Une fenêtre de dialogue ouverte (MouConfirm…) : les bulles ne la recouvrent jamais ; celles qui arrivent attendent sa fermeture
+  var dialoguesOuverts = 0, enAttente = [];
   function toast(texte, genre) {
     texte = String(texte || '').trim();
+    if (texte && dialoguesOuverts > 0) { enAttente.push([texte, genre]); if (enAttente.length > 3) enAttente.shift(); return; }
     if (!texte || Date.now() - (recents[texte] || 0) < 2500) return;
     recents[texte] = Date.now();
     if (!pile) { pile = document.createElement('div'); pile.className = 'mou-toasts'; pile.setAttribute('aria-live', 'polite'); document.body.appendChild(pile); }
@@ -213,7 +216,9 @@
       }
       var rangee = document.createElement('div'); rangee.className = 'mou-actions-row';
       var vue = document.activeElement, clos = false;
-      function sortir(val) { if (clos) return; clos = true; document.removeEventListener('keydown', touche, true); fond.remove(); try { vue && vue.focus && vue.focus(); } catch (e) {} fini(val); }
+      function sortir(val) {
+        if (clos) return; clos = true; document.removeEventListener('keydown', touche, true); fond.remove();
+        if (--dialoguesOuverts <= 0) { dialoguesOuverts = 0; var a = enAttente; enAttente = []; a.forEach(function (t) { toast(t[0], t[1]); }); } try { vue && vue.focus && vue.focus(); } catch (e) {} fini(val); }
       var bOk = document.createElement('button'); bOk.className = 'mou-btn'; bOk.type = 'button'; bOk.textContent = opt.ok || 'OK';
       bOk.addEventListener('click', function () { sortir(opt.saisie ? champ.value : true); });
       if (opt.annulable !== false) {
@@ -228,6 +233,8 @@
       }
       document.addEventListener('keydown', touche, true);
       if (opt.annulable !== false) fond.addEventListener('mousedown', function (e) { if (e.target === fond) sortir(opt.saisie ? null : false); });
+      dialoguesOuverts++;
+      if (pile) while (pile.firstChild) pile.firstChild.remove();   // bulles déjà affichées : retirées, elles cachaient les boutons
       document.body.appendChild(fond);
       (champ || bOk).focus(); if (champ) champ.select();
     });
