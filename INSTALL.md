@@ -104,7 +104,7 @@ les deux, sinon elle sera perdue au prochain `install.sh` sur une nouvelle
 machine) :
 ```ini
 [Service]
-Environment="OUTPUT_DIR=/mnt/mouflosyno/MouFloster"
+Environment="OUTPUT_DIR=/mnt/mouflosyno/MouFluXer/MouFloster"
 Environment="MEDIATHEQUE_DIR=/mnt/media"
 ```
 Puis : `systemctl daemon-reload && systemctl restart moufloster`
