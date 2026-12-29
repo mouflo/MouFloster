@@ -939,16 +939,21 @@ def _agrandir_avec_decor(img: Image.Image, pads):
 
 @app.route("/api/coherence/aligner_etendre", methods=["POST"])
 def api_coherence_aligner_etendre():
-    """🧑 Aligne le VISAGE du poster choisi sur celui de tes posters (même taille, même place) en inventant, si besoin, le décor qui manque
-    d'un côté précis (par exemple au-dessus de la tête). POST {…comme /api/coherence/aligner…}.
+    """🧑 Aligne le VISAGE (mode « visage », par défaut) ou le GROUPE (mode « hauteur » / « largeur ») du poster choisi sur tes posters
+    (même taille, même place) en inventant, si besoin, le décor qui manque d'un côté précis (au-dessus de la tête, à droite du groupe…).
+    POST {…comme /api/coherence/aligner…, mode}.
     Réponse : {url (nouvelle image, absente si rien ne manque), zoom, crop_x, crop_y, part, message}."""
     data = request.get_json(silent=True) or {}
     media_type, tmdb_id, titles, year, saison = _lire_titre_de(data)
     if media_type not in ("tv", "movie", "collection") or not tmdb_id or not data.get("poster_url"):
         return jsonify({"error": "Titre ou poster manquant."}), 400
+    mode = data.get("mode") if data.get("mode") in ("hauteur", "largeur") else "visage"
+    quoi = "le visage" if mode == "visage" else "le groupe"
     refs, message, _ = _references_de(media_type, tmdb_id, titles, year, saison)
     cible = coherence.resume_modeles(coherence.modeles_mesures(refs) if refs else [])
-    if cible is None or not cible.get("visage"):
+    if cible is None:
+        return jsonify({"error": "Je n'ai pas réussi à repérer les personnages sur tes posters de cette série."}), 422
+    if mode == "visage" and not cible.get("visage"):
         return jsonify({"error": "Aucun visage repéré sur tes posters de cette série."}), 422
     img = load_source_image(str(data.get("poster_url")), "original")
     if not img:
@@ -956,15 +961,21 @@ def api_coherence_aligner_etendre():
     img = img.convert("RGB")
     if max(img.size) > 2400:
         img.thumbnail((2400, 2400), Image.Resampling.LANCZOS)
-    vis = coherence.visage(img)
-    if not vis:
-        return jsonify({"error": "Je ne vois pas de visage sur ce poster."}), 422
-    pl = coherence.plan_visage(img.width, img.height, vis, cible["visage"], _bordure(data.get("border_style")))
+    bordure = _bordure(data.get("border_style"))
+    if mode == "visage":
+        vis = coherence.visage(img)
+        if not vis:
+            return jsonify({"error": "Je ne vois pas de visage sur ce poster."}), 422
+        pl = coherence.plan_visage(img.width, img.height, vis, cible["visage"], bordure)
+    else:
+        pl = coherence.plan_groupe(img, cible, mode, bordure)
+        if pl is None:
+            return jsonify({"error": "Je n'ai pas réussi à repérer les personnages sur ce poster."}), 422
     if pl["part"] > 0.5 or not 0.5 <= pl["zoom"] <= 3.0:
-        return jsonify({"error": "Il manquerait trop de décor (%d %%) pour mettre ce visage à sa place : choisis un autre poster." % round(100 * pl["part"])}), 422
+        return jsonify({"error": "Il manquerait trop de décor (%d %%) pour mettre %s à sa place : choisis un autre poster." % (round(100 * pl["part"]), quoi)}), 422
     sortie = {"zoom": round(pl["zoom"], 4), "crop_x": round(pl["crop_x"], 4), "crop_y": round(pl["crop_y"], 4), "part": round(100 * pl["part"])}
     if not any(pl["pads"]):
-        return jsonify(dict(sortie, rien=True, message="Aucun décor à ajouter : le visage rejoint sa place."))
+        return jsonify(dict(sortie, rien=True, message="Aucun décor à ajouter : " + quoi + " rejoint sa place."))
     try:
         agrandie = _agrandir_avec_decor(img, pl["pads"])
     except RuntimeError as e:
@@ -976,7 +987,7 @@ def api_coherence_aligner_etendre():
     name = uuid.uuid4().hex + ".jpg"
     agrandie.save(os.path.join(UPLOAD_DIR, name), quality=95)
     return jsonify(dict(sortie, url=UPLOAD_URL_PREFIX + name, w=agrandie.width, h=agrandie.height,
-                        message="Visage aligné ; décor ajouté : " + ", ".join(
+                        message=("Visage aligné" if mode == "visage" else "Groupe aligné (même taille que sur tes posters)") + " ; décor ajouté : " + ", ".join(
                             f"{n} {v} px" for n, v in zip(("à gauche", "au-dessus", "à droite", "en dessous"), pl["pads"]) if v) + "."))
 
 
@@ -3439,11 +3450,12 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
                 b.textContent = cohLibelles[p.mode] + (p.conseille ? ' ⭐' : '') + (p.acceptable ? '' : ' ⚠️');
                 b.title = 'Zoom ' + Math.round(p.zoom * 100) + ' %' + (p.etendre ? ' · ' + p.part + ' % de décor à inventer' : '');
                 if (p.etendre) b.textContent += ' ✨';
-                b.onclick = () => p.etendre ? cohVisageEtendre(p) : cohAppliquer(p);
+                b.onclick = () => p.etendre ? cohEtendre(p) : cohAppliquer(p);
                 propo.appendChild(b);
             });
             const meilleur = d.propositions.find(p => p.conseille) || d.propositions[0];
-            if (cohAuto && meilleur.acceptable && meilleur.etendre) cohEtat('🧑 Pour mettre le visage à la même place que sur tes posters, il faut inventer ' + meilleur.part + ' % de décor : touche « ' + cohLibelles.visage + ' ✨ » (10 à 30 secondes).');
+            if (cohAuto && meilleur.acceptable && meilleur.etendre) cohEtat((meilleur.mode === 'visage' ? '🧑 Pour mettre le visage' : '👨‍👩‍👧 Pour mettre le groupe à la même taille et')
+                + ' à la même place que sur tes posters, il faut inventer ' + meilleur.part + ' % de décor : touche « ' + cohLibelles[meilleur.mode] + ' ✨ » (10 à 30 secondes).');
             else if (cohAuto && meilleur.acceptable) cohAppliquer(meilleur);
             else if (cohAuto) cohEtat('Aucun cadrage automatique assez sûr pour ce poster (personnage trop différent de tes posters, ou pas assez d’image) : essaie une proposition ci-dessus, ou règle à la main.');
             else cohEtat('Choisis un cadrage proposé (⭐ = conseillé d’après tes ' + d.modeles + ' poster(s)), ou règle à la main.');
@@ -3476,17 +3488,17 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
             document.getElementById('etendreAnnuler').hidden = false;
             generatePreview();
         }
-        async function cohVisageEtendre(p) {
+        async function cohEtendre(p) {
             if (!selectedPoster || !selectedItem) return;
             const item = selectedItem;
             document.querySelectorAll('#cohPropo button').forEach(b => b.disabled = true);
-            cohEtat('⏳ J’aligne le visage et j’invente le décor qui manque… (10 à 30 secondes)');
+            cohEtat('⏳ J’aligne ' + (p.mode === 'visage' ? 'le visage' : 'le groupe') + ' et j’invente le décor qui manque… (10 à 30 secondes)');
             try {
-                const d = await cohAppel('/api/coherence/aligner_etendre', Object.assign({}, cohBase(item), {poster_url: selectedPoster.url, border_style: styleCadre()}));
+                const d = await cohAppel('/api/coherence/aligner_etendre', Object.assign({}, cohBase(item), {poster_url: selectedPoster.url, border_style: styleCadre(), mode: p.mode}));
                 if (!d || d.error) { cohEtat('❌ ' + ((d && d.error) || 'Alignement impossible.')); return; }
                 if (d.url) etendreAppliquer(d);
                 else cohAppliquer(Object.assign({}, p, {zoom: d.zoom, crop_x: d.crop_x, crop_y: d.crop_y, etendre: false}));
-                document.querySelectorAll('#cohPropo button').forEach(b => b.classList.toggle('applique', b.dataset.mode === 'visage'));
+                document.querySelectorAll('#cohPropo button').forEach(b => b.classList.toggle('applique', b.dataset.mode === p.mode));
                 cohEtat('✅ ' + d.message + ' « ↩️ Revenir à l’image d’avant » annule.');
             } finally {
                 document.querySelectorAll('#cohPropo button').forEach(b => b.disabled = false);

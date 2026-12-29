@@ -4,6 +4,10 @@ La version affichée est « 1.0 » suivie du nombre de mises à jour depuis le p
 L'historique d'avant ce fichier se lit dans les commits du dépôt.
 
 ## 29 décembre 2026
+- 👨‍👩‍👧 **Sagas : un groupe garde la taille de tes autres posters, même s'il est décentré.** Avant, quand le groupe d'un poster était collé sur un côté (pas assez d'image pour le recentrer), « ↕️ Même hauteur » et « ↔️ Même largeur » ne pouvaient pas le mettre à sa place, et l'appli conseillait « 🙂 Même place de la tête », qui zoome et grossit les personnages. Maintenant ces deux boutons proposent ✨ d'inventer le décor qui manque (à droite, au-dessus…), comme « 🧑 Même visage » : le groupe garde exactement la hauteur et la place de tes posters (essai sur « Mon beau-père et nous » : tête, milieu et pieds à moins de 3 px sur 1500 des deux autres).
+  - Le mode conseillé par tes posters passe avant « Même place de la tête » à précision égale.
+  - « Même visage » n'est plus proposé quand un seul de tes deux posters montre un visage repérable (posters de groupe : « le plus grand visage » n'y veut rien dire).
+  - Tests : `tests/test_alignement_groupe.py`.
 - 📏 **Effacer un élément : ligne droite avec Maj, comme dans Photoshop.** Touche un premier point, garde Maj enfoncée (Ctrl marche aussi) et touche un second point : le pinceau trace une droite entre les deux. On peut enchaîner plusieurs points pour suivre un contour. Ctrl + clic n'ouvre plus le menu du navigateur sur l'image.
 
 ## 5 décembre 2026

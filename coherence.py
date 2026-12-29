@@ -371,10 +371,14 @@ def plan_visage(sw, sh, vis, cvis, border=22):
     """Où mettre l'image pour que son visage ait la taille et la place du visage modèle ? Renvoie
     {"echelle", "pads": (gauche, haut, droite, bas) en pixels de l'image à AJOUTER pour que le cadre reste plein, "nw", "nh", "zoom",
     "crop_x", "crop_y", "part"} : zoom et recadrage valent pour l'image agrandie de ces bandes (les mêmes que l'image si rien ne manque)."""
-    iw, ih = IMG_W - 2 * border, IMG_H - 2 * border
     s = (cvis["h"] * IMG_H) / (vis["h"] * sh)                              # pixels du poster fini par pixel de l'image
-    tx, ty = cvis["cx"] * IMG_W - border, cvis["cy"] * IMG_H - border
-    fx, fy = vis["cx"] * sw, vis["cy"] * sh
+    return plan_point(sw, sh, vis["cx"] * sw, vis["cy"] * sh, s, cvis["cx"] * IMG_W - border, cvis["cy"] * IMG_H - border, border)
+
+
+def plan_point(sw, sh, fx, fy, s, tx, ty, border=22):
+    """Image à l'échelle s (pixels du poster fini par pixel de l'image) ; son point (fx, fy) (pixels de l'image) doit tomber en (tx, ty)
+    (pixels du cadre intérieur). Même réponse que plan_visage : bandes à ajouter, zoom et recadrage pour l'image agrandie."""
+    iw, ih = IMG_W - 2 * border, IMG_H - 2 * border
     gauche, haut = tx - fx * s, ty - fy * s                                # coin haut-gauche de l'image dans le cadre
     pad = [max(0.0, gauche), max(0.0, haut), max(0.0, iw - (gauche + sw * s)), max(0.0, ih - (haut + sh * s))]
     pads = tuple(int(np.ceil(p / s)) if p > 0.5 else 0 for p in pad)
@@ -433,7 +437,8 @@ def resume_modeles(mesures):
              "centre_min": min(m["centre"] for m in ms), "centre_max": max(m["centre"] for m in ms)}
 
     vs = [m["visage"] for m in ms if m.get("visage")]
-    if vs and len(vs) * 2 >= len(ms):                         # la plupart de tes posters montrent un visage : on aligne sur lui
+    # tous tes posters (ou plus de la moitié dès 3) montrent un visage : sinon c'est un groupe, et « le plus grand visage » n'est pas fiable
+    if vs and (len(vs) == len(ms) or (len(ms) >= 3 and len(vs) * 2 > len(ms))):                         # la plupart de tes posters montrent un visage : on aligne sur lui
         cible["visage"] = {"cx": _mediane([v["cx"] for v in vs]), "cy": _mediane([v["cy"] for v in vs]), "h": _mediane([v["h"] for v in vs]),
                            "n": len(vs)}
 
@@ -487,7 +492,7 @@ def _hors_fourchette(valeur, mini, maxi, marge=20):
     return 0.0
 
 
-def proposer(img, cible, border=22, modes=("largeur", "hauteur", "tete"), conseille=None):
+def proposer(img, cible, border=22, modes=("largeur", "hauteur", "tete"), conseille=None, garder_plan=False):
     """Cadrages proposés pour le poster candidat « img » : [{mode, label, zoom, crop_x, crop_y, ecart_haut, ecart_centre, bords_flous, sur}].
     Rien n'est appliqué ici : l'interface montre l'aperçu et l'utilisatrice choisit."""
     su = sujet(img)
@@ -538,6 +543,7 @@ def proposer(img, cible, border=22, modes=("largeur", "hauteur", "tete"), consei
                 return m
             echelle = max(base, besoin(cx_su, sw, tx, iw), besoin(su["y0"], sh, ty, ih))
             zoom = echelle / base
+        echelle_exacte = zoom * base                             # pixels du poster fini par pixel de l'image, avant les bornes du zoom
         zoom = min(3.0, max(0.5, zoom))
         cx, cy, ex, ey, flous = _cadrage(sw, sh, border, zoom, cible["centre"], cible["haut"], cx_su, su["y0"])
         # écart « utile » : 0 tant que la tête / le milieu tombent dans la fourchette de tes posters (marge 20 px), sinon la distance au bord
@@ -546,12 +552,27 @@ def proposer(img, cible, border=22, modes=("largeur", "hauteur", "tete"), consei
         sorties.append({"mode": mode, "zoom": round(float(zoom), 3), "crop_x": round(float(cx), 3), "crop_y": round(float(cy), 3),
                         "ecart_haut": int(round(float(ey))), "ecart_centre": int(round(float(ex))), "bords_flous": bool(flous), "sur": bool(sur),
                         "conseille": False})
+        if mode in ("hauteur", "largeur"):
+            # le groupe garde SA taille (celle de tes posters) ; s'il ne peut pas rejoindre sa place faute d'image d'un côté,
+            # on proposera d'inventer le décor qui manque plutôt que de zoomer (ce qui grossirait les personnages)
+            pl = plan_point(sw, sh, cx_su * sw, su["y0"] * sh, echelle_exacte,
+                            cible["centre"] * IMG_W - border, cible["haut"] * IMG_H - border, border)
+            sorties[-1]["plan"] = pl
     # le mode conseillé d'après les modèles, sauf si CE poster ne peut pas le suivre (bords flous, zoom aberrant, tête qui ne rejoint pas sa place)
     ordre = [conseille] + [m for m in ("hauteur", "largeur", "tete") if m != conseille]
 
     def erreur(pr):
         return abs(pr["ecart_haut"]) + abs(pr["ecart_centre"]) + (400 if pr["bords_flous"] else 0) + (300 if not 0.7 <= pr["zoom"] <= 1.8 else 0)
     for pr in sorties:                                           # « acceptable » : assez bon pour être appliqué sans demander
+        pl = pr.get("plan") if garder_plan else pr.pop("plan", None)
+        if pl is not None and pr["sur"] and (pr["bords_flous"] or abs(pr["ecart_haut"]) > 25 or abs(pr["ecart_centre"]) > 25) \
+                and any(pl["pads"]) and pl["part"] <= 0.5 and 0.5 <= pl["zoom"] <= 3.0:
+            pr.update({"zoom": round(float(pl["zoom"]), 3), "crop_x": round(float(pl["crop_x"]), 3), "crop_y": round(float(pl["crop_y"]), 3),
+                       "ecart_haut": 0, "ecart_centre": 0, "bords_flous": False, "etendre": True,
+                       "part": round(100 * float(pl["part"])), "possible": True})
+        if pr.get("etendre"):
+            pr["acceptable"] = bool(pr["possible"])
+            continue
         if pr["mode"] == "visage":
             pr["acceptable"] = bool(pr["possible"])
             continue
@@ -561,9 +582,23 @@ def proposer(img, cible, border=22, modes=("largeur", "hauteur", "tete"), consei
     if sorties:
         bons = [pr for pr in sorties if pr["acceptable"]] or sorties          # un cadrage acceptable passe toujours avant un mauvais
         visages = [pr for pr in bons if pr["mode"] == "visage" and pr["acceptable"]]
-        meilleur = visages[0] if visages else min(bons, key=lambda pr: (round(erreur(pr) / 40), ordre.index(pr["mode"]) if pr["mode"] in ordre else 9))
+        # à erreur égale, le mode conseillé par tes posters gagne, même s'il demande d'inventer un peu de décor : « tête » zoome et
+        # grossirait les personnages ; entre deux modes égaux, celui qui n'invente rien passe devant
+        meilleur = visages[0] if visages else min(bons, key=lambda pr: (round(erreur(pr) / 40), ordre.index(pr["mode"]) if pr["mode"] in ordre else 9,
+                                                                         1 if pr.get("etendre") else 0))
         meilleur["conseille"] = True
     return sorties
+
+
+def plan_groupe(img, cible, mode, border=22):
+    """Pour « hauteur » ou « largeur », sur l'image en pleine taille : le plan (bandes de décor à inventer, zoom, recadrage) qui met le
+    groupe à la taille et à la place de tes posters. None si le groupe n'est pas repéré ; pads tous à 0 si rien ne manque."""
+    for pr in proposer(img, cible, border, modes=(mode,), conseille=mode, garder_plan=True):
+        if pr["mode"] == mode:
+            if pr.get("etendre"):
+                return pr["plan"]
+            return {"pads": (0, 0, 0, 0), "zoom": pr["zoom"], "crop_x": pr["crop_x"], "crop_y": pr["crop_y"], "part": 0.0}
+    return None
 
 
 def modeles_mesures(refs):
