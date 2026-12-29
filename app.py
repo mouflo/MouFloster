@@ -2857,7 +2857,7 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
             <div class="modal-head">
                 <div>
                     <h3>🧽 Effacer un élément</h3>
-                    <div class="modal-sub">Colorie avec le doigt ou la souris ce que tu veux supprimer (logo, texte...), puis clique sur « Effacer ». Ligne droite : garde Ctrl enfoncé et touche un 2ᵉ point, le trait relie les deux.</div>
+                    <div class="modal-sub">Colorie avec le doigt ou la souris ce que tu veux supprimer (logo, texte...), puis clique sur « Effacer ». Ligne droite : garde Maj enfoncée et touche un 2ᵉ point, le trait relie les deux.</div>
                 </div>
                 <button class="modal-close" onclick="closeErase()" aria-label="Fermer">✕</button>
             </div>
@@ -3857,7 +3857,7 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
                 canvas.setPointerCapture(ev.pointerId);
                 eraseState.drawing = true;
                 const p = erasePoint(ev);
-                // Comme Photoshop : Ctrl (ou Maj) enfoncé → ligne droite depuis la fin du trait précédent
+                // Comme Photoshop : Maj (ou Ctrl) enfoncée → ligne droite depuis la fin du trait précédent
                 const depart = ((ev.ctrlKey || ev.metaKey || ev.shiftKey) && eraseState.lastEnd) ? eraseState.lastEnd : p;
                 eraseStroke(depart, p);
                 eraseState.last = p;
@@ -3872,7 +3872,7 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
             const stop = () => { if (eraseState.drawing && eraseState.last) eraseState.lastEnd = eraseState.last; eraseState.drawing = false; };
             canvas.addEventListener('pointerup', stop);
             canvas.addEventListener('pointercancel', stop);
-            canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());   // Ctrl + clic ne doit pas ouvrir le menu du navigateur
+            canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());   // Ctrl + clic (marche aussi) ne doit pas ouvrir le menu du navigateur
             document.getElementById('eraseOpen').addEventListener('click', openErase);
             document.getElementById('eraseApply').addEventListener('click', eraseApply);
             document.getElementById('eraseClear').addEventListener('click', () => { eraseClearMask(); eraseStatus(''); });
