@@ -25,7 +25,31 @@ import cv2
 import numpy as np
 from PIL import Image
 
+import envois
 import library
+
+DOSSIER_SORTIE = None                  # dossier des posters fabriqués (réglé par app.py) : tes posters envoyés y sont gardés
+
+
+def chemin_modele(r):
+    """Fichier à lire pour le modèle r ({"rel", "name"}) : TON poster envoyé à cet endroit s'il existe encore dans le dossier de
+    sortie (un autre programme a pu remettre un autre poster dans la médiathèque), sinon celui de la médiathèque.
+    Note dans r : r["remplace"] = True si le poster de la médiathèque n'est plus celui que tu as envoyé."""
+    dossier = library.resolve_folder(r.get("rel"))
+    if dossier is None:
+        return None
+    dans_media = dossier / r["name"]
+    a_moi = envois.fichier_envoye(r.get("rel"), r["name"], DOSSIER_SORTIE)
+    if a_moi is None:
+        r.pop("remplace", None)
+        r.pop("envoye", None)
+        return dans_media
+    r["envoye"] = a_moi.name
+    try:
+        r["remplace"] = dans_media.stat().st_size != a_moi.stat().st_size
+    except OSError:
+        r["remplace"] = True
+    return a_moi
 
 _POSTER_RE = re.compile(r"^(poster|season(\d{2,3})-poster|season-specials-poster)\.(jpg|jpeg|png|webp)$", re.I)
 _CHEMIN_TMDB = re.compile(r"^/[A-Za-z0-9_-]{5,60}\.(jpg|jpeg|png)$")
@@ -191,8 +215,7 @@ def texte_probable(img, langue):
 # Lecture des images (médiathèque et TMDB)
 # ---------------------------------------------------------------------------
 
-def _empreinte_fichier(dossier, nom):
-    chemin = dossier / nom
+def _empreinte_fichier(chemin):
     try:
         st = chemin.stat()
     except OSError:
@@ -244,8 +267,8 @@ def classer(refs, posters, telecharger):
     refs_emp = []
     refs_ok = []
     for r in refs or []:
-        dossier = library.resolve_folder(r.get("rel"))
-        e = _empreinte_fichier(dossier, r["name"]) if dossier is not None else None
+        chemin = chemin_modele(r)
+        e = _empreinte_fichier(chemin) if chemin is not None else None
         if e is not None:
             refs_emp.append(e)
             refs_ok.append(r)
@@ -266,7 +289,8 @@ def classer(refs, posters, telecharger):
                          raison=_raison(emp, refs_emp[meilleure], sims[meilleure][1], sims[meilleure][2]),
                          proche_de=refs_ok[meilleure]["label"])
         scores[p["path"]] = fiche
-    return {"refs": [{"rel": r["rel"], "name": r["name"], "label": r["label"]} for r in refs_ok], "scores": scores}
+    return {"refs": [{"rel": r["rel"], "name": r["name"], "label": r["label"], "envoye": r.get("envoye") or "",
+                      "remplace": bool(r.get("remplace"))} for r in refs_ok], "scores": scores}
 
 
 # ---------------------------------------------------------------------------
@@ -607,10 +631,9 @@ def modeles_mesures(refs):
     """Cadrage de chaque poster modèle (lu sur le fichier, gardé en mémoire tant que le fichier ne change pas)."""
     sorties = []
     for r in refs or []:
-        dossier = library.resolve_folder(r.get("rel"))
-        if dossier is None:
+        chemin = chemin_modele(r)
+        if chemin is None:
             continue
-        chemin = dossier / r["name"]
         try:
             st = chemin.stat()
         except OSError:

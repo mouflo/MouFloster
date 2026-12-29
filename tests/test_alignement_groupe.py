@@ -42,5 +42,30 @@ class VisageDesModeles(unittest.TestCase):
         self.assertNotIn("visage", C.resume_modeles(ms))
 
 
+class RegistreEnvois(unittest.TestCase):
+    def test_journal_relu_et_fichier_retrouve(self):
+        import tempfile
+        from pathlib import Path
+        import envois
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "moufloster.log").write_text(
+                "2026-12-29 10:52:26,824 - INFO - ✅ Sauvegardé: /nas/MouFloster/Titre_20261229_105226.jpg\n"
+                "2026-12-29 10:52:28,714 - INFO - 📁 Médiathèque: Films 4k/Titre (2000)/poster.jpg (action=replace, sauvegarde=x)\n",
+                encoding="utf-8")
+            sortie = d / "sortie"
+            sortie.mkdir()
+            (sortie / "Titre_20261229_105226.jpg").write_bytes(b"x")
+            ancien = (envois.FICHIER, envois._memo["data"])
+            envois.FICHIER, envois._memo["data"] = d / "envois.json", None
+            try:
+                self.assertEqual(envois.fichier_envoye("Films 4k/Titre (2000)", "poster.jpg", sortie), sortie / "Titre_20261229_105226.jpg")
+                self.assertIsNone(envois.fichier_envoye("Films 4k/Autre (2001)", "poster.jpg", sortie))
+                envois.noter("Films 4k/Autre (2001)/poster.jpg", "/x/Autre.jpg")
+                self.assertTrue((d / "envois.json").is_file())
+            finally:
+                envois.FICHIER, envois._memo["data"] = ancien
+
+
 if __name__ == "__main__":
     unittest.main()

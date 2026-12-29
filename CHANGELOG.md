@@ -9,6 +9,7 @@ L'historique d'avant ce fichier se lit dans les commits du dépôt.
   - « Même visage » n'est plus proposé quand un seul de tes deux posters montre un visage repérable (posters de groupe : « le plus grand visage » n'y veut rien dire).
   - Tests : `tests/test_alignement_groupe.py`.
 - 🩺 **« Alignement impossible » dit enfin pourquoi.** Les boutons ✨ affichent l'explication du serveur (ou le code d'erreur reçu) au lieu d'un message vide, et chaque refus est noté dans le Journal.
+- 📒 **Sagas : tes posters servent de modèles même si un autre programme les a remplacés.** MouFloster note chaque poster envoyé dans la médiathèque (`data/envois.json`, rempli au premier passage avec les envois relus dans le journal). L'alignement et la ressemblance lisent TON poster (gardé dans le dossier de sortie), plus le fichier de la médiathèque : Radarr ou Emby y avaient remis les posters officiels, dont le gros titre faussait tout l'alignement. La vignette « Déjà dans ta médiathèque » montre ton poster et signale « ⚠️ remplacé dans la médiathèque ».
 - 🧑 « Même visage » n'est plus proposé quand le plus grand visage n'est pas au même endroit d'un poster à l'autre (posters de groupe : ce n'est pas la même personne).
 - 📏 **Effacer un élément : ligne droite avec Maj, comme dans Photoshop.** Touche un premier point, garde Maj enfoncée (Ctrl marche aussi) et touche un second point : le pinceau trace une droite entre les deux. On peut enchaîner plusieurs points pour suivre un contour. Ctrl + clic n'ouvre plus le menu du navigateur sur l'image.
 

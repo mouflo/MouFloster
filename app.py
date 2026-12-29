@@ -56,6 +56,7 @@ except ImportError:
     pass  # python-dotenv non installé, utiliser les variables d'environnement système
 
 import library
+import envois      # 📒 registre des posters envoyés (modèles des sagas)
 import coherence   # 🎯 poster d'une saison : ressemblance avec les posters déjà dans la médiathèque
 import comblage    # 🩹 zone effacée comblée avec les morceaux d'une 2e image (mêmes personnages, autre montage)
 import mouflanga_link
@@ -1358,6 +1359,7 @@ def api_download(filename):
 # ============================================================================
 
 BACKUP_ROOT = os.path.join(OUTPUT_BASE, "_anciens-posters")
+coherence.DOSSIER_SORTIE = OUTPUT_BASE          # tes posters envoyés servent de modèles même si un autre programme les a remplacés
 
 
 # ---------- Sagas : l'affiche est envoyée directement à Emby (pas de dossier dans la médiathèque) ----------
@@ -1559,6 +1561,8 @@ def api_library_apply():
         return jsonify({"error": f"Écriture impossible: {e}"}), 500
 
     library.remember(media_type, _to_int(data.get("tmdb_id")), rel)
+    if action != "both":
+        envois.noter(result["written"], saved)                    # 📒 ton poster à cet endroit (modèle des sagas, alerte si remplacé)
     if not tgt["episode"]:                                        # 🆕 ce titre (ou cette saison) n'est plus à faire
         nouveautes.marquer(rel, library.parse_season(data.get("season_text")) if target_type == "tv" else None)
     logger.info(f"📁 Médiathèque: {result['written']} (action={action}, sauvegarde={result['backup']})")
@@ -2609,6 +2613,7 @@ HTML_TEMPLATE = """
         .coh-bande { padding: 4px 0 8px; }
         .coh-refs { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0; -webkit-overflow-scrolling: touch; }
         .coh-ref { flex: 0 0 auto; width: 64px; text-align: center; font-size: 11px; color: var(--text2); }
+        .coh-remplace { color: #e0a030; font-size: 10px; line-height: 1.2; margin-top: 2px; }
         .coh-ref img { width: 64px; aspect-ratio: 2/3; object-fit: cover; border-radius: 5px; border: 1px solid var(--line); display: block; margin-bottom: 2px; }
         .coh-titre { font-size: 12px; color: var(--text2); }
         .coh-info { font-size: 13px; color: var(--text2); margin: 2px 0 8px; line-height: 1.35; }
@@ -3365,9 +3370,18 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
                 d.className = 'coh-ref';
                 const im = document.createElement('img');
                 im.alt = r.label;
-                im.src = '/api/library/file?rel=' + encodeURIComponent(r.rel) + '&name=' + encodeURIComponent(r.name);
+                // ton poster envoyé (gardé dans le dossier de sortie) plutôt que le fichier de la médiathèque, qu'un autre programme a pu remplacer
+                im.src = r.envoye ? '/api/download/' + encodeURIComponent(r.envoye) + '?inline=1'
+                                  : '/api/library/file?rel=' + encodeURIComponent(r.rel) + '&name=' + encodeURIComponent(r.name);
                 d.appendChild(im);
                 d.appendChild(document.createTextNode(r.label));
+                if (r.remplace) {
+                    const a = document.createElement('div');
+                    a.className = 'coh-remplace';
+                    a.textContent = '⚠️ remplacé dans la médiathèque';
+                    a.title = 'Un autre programme (Radarr, Emby…) a remis un autre poster à la place du tien. L’alignement suit quand même le tien.';
+                    d.appendChild(a);
+                }
                 rangee.appendChild(d);
             });
             bande.hidden = false;
