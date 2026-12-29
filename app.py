@@ -937,6 +937,12 @@ def _agrandir_avec_decor(img: Image.Image, pads):
     return Image.fromarray(sortie)
 
 
+def _refus_alignement(message, code):
+    """Refus de « Même visage / hauteur / largeur ✨ » : noté dans le journal (sinon introuvable après coup) et renvoyé à la page."""
+    logger.info("🎯 Alignement avec décor refusé (%s) : %s", code, message)
+    return jsonify({"error": message}), code
+
+
 @app.route("/api/coherence/aligner_etendre", methods=["POST"])
 def api_coherence_aligner_etendre():
     """🧑 Aligne le VISAGE (mode « visage », par défaut) ou le GROUPE (mode « hauteur » / « largeur ») du poster choisi sur tes posters
@@ -946,18 +952,18 @@ def api_coherence_aligner_etendre():
     data = request.get_json(silent=True) or {}
     media_type, tmdb_id, titles, year, saison = _lire_titre_de(data)
     if media_type not in ("tv", "movie", "collection") or not tmdb_id or not data.get("poster_url"):
-        return jsonify({"error": "Titre ou poster manquant."}), 400
+        return _refus_alignement("Titre ou poster manquant.", 400)
     mode = data.get("mode") if data.get("mode") in ("hauteur", "largeur") else "visage"
     quoi = "le visage" if mode == "visage" else "le groupe"
     refs, message, _ = _references_de(media_type, tmdb_id, titles, year, saison)
     cible = coherence.resume_modeles(coherence.modeles_mesures(refs) if refs else [])
     if cible is None:
-        return jsonify({"error": "Je n'ai pas réussi à repérer les personnages sur tes posters de cette série."}), 422
+        return _refus_alignement("Je n'ai pas réussi à repérer les personnages sur tes posters de cette série.", 422)
     if mode == "visage" and not cible.get("visage"):
-        return jsonify({"error": "Aucun visage repéré sur tes posters de cette série."}), 422
+        return _refus_alignement("Aucun visage repéré sur tes posters de cette série.", 422)
     img = load_source_image(str(data.get("poster_url")), "original")
     if not img:
-        return jsonify({"error": "Impossible de charger ce poster."}), 400
+        return _refus_alignement("Impossible de charger ce poster.", 400)
     img = img.convert("RGB")
     if max(img.size) > 2400:
         img.thumbnail((2400, 2400), Image.Resampling.LANCZOS)
@@ -965,24 +971,24 @@ def api_coherence_aligner_etendre():
     if mode == "visage":
         vis = coherence.visage(img)
         if not vis:
-            return jsonify({"error": "Je ne vois pas de visage sur ce poster."}), 422
+            return _refus_alignement("Je ne vois pas de visage sur ce poster.", 422)
         pl = coherence.plan_visage(img.width, img.height, vis, cible["visage"], bordure)
     else:
         pl = coherence.plan_groupe(img, cible, mode, bordure)
         if pl is None:
-            return jsonify({"error": "Je n'ai pas réussi à repérer les personnages sur ce poster."}), 422
+            return _refus_alignement("Je n'ai pas réussi à repérer les personnages sur ce poster.", 422)
     if pl["part"] > 0.5 or not 0.5 <= pl["zoom"] <= 3.0:
-        return jsonify({"error": "Il manquerait trop de décor (%d %%) pour mettre %s à sa place : choisis un autre poster." % (round(100 * pl["part"]), quoi)}), 422
+        return _refus_alignement("Il manquerait trop de décor (%d %%) pour mettre %s à sa place : choisis un autre poster." % (round(100 * pl["part"]), quoi), 422)
     sortie = {"zoom": round(pl["zoom"], 4), "crop_x": round(pl["crop_x"], 4), "crop_y": round(pl["crop_y"], 4), "part": round(100 * pl["part"])}
     if not any(pl["pads"]):
         return jsonify(dict(sortie, rien=True, message="Aucun décor à ajouter : " + quoi + " rejoint sa place."))
     try:
         agrandie = _agrandir_avec_decor(img, pl["pads"])
     except RuntimeError as e:
-        return jsonify({"error": str(e)}), 503
+        return _refus_alignement(str(e), 503)
     except Exception as e:
         logger.exception("Erreur pendant l'ajout de décor")
-        return jsonify({"error": f"Impossible d'inventer le décor : {e}"}), 500
+        return _refus_alignement(f"Impossible d'inventer le décor : {e}", 500)
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     name = uuid.uuid4().hex + ".jpg"
     agrandie.save(os.path.join(UPLOAD_DIR, name), quality=95)
@@ -3378,11 +3384,16 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
             const info = document.getElementById('cohInfo');
             if (n) { info.textContent = '🎯 ' + cohPhrase(n); info.hidden = false; }
         }
-        async function cohAppel(url, corps) {
+        // avecErreur : en cas de refus, renvoie {error: explication du serveur, ou code de la réponse} au lieu de null
+        async function cohAppel(url, corps, avecErreur) {
             try {
                 const res = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(corps)});
-                return res.ok ? await res.json() : null;
-            } catch (e) { return null; }
+                if (res.ok) return await res.json();
+                if (!avecErreur) return null;
+                let d = null;
+                try { d = await res.json(); } catch (e) {}
+                return {error: (d && d.error) || ('le serveur a répondu « ' + res.status + ' ' + (res.statusText || '') + ' » (détails : bouton « Journal » en haut)')};
+            } catch (e) { return avecErreur ? {error: 'pas de réponse du serveur (' + e.message + ')'} : null; }
         }
         async function chargerCoherence(item) {
             const jeton = ++cohJeton;
@@ -3494,7 +3505,7 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
             document.querySelectorAll('#cohPropo button').forEach(b => b.disabled = true);
             cohEtat('⏳ J’aligne ' + (p.mode === 'visage' ? 'le visage' : 'le groupe') + ' et j’invente le décor qui manque… (10 à 30 secondes)');
             try {
-                const d = await cohAppel('/api/coherence/aligner_etendre', Object.assign({}, cohBase(item), {poster_url: selectedPoster.url, border_style: styleCadre(), mode: p.mode}));
+                const d = await cohAppel('/api/coherence/aligner_etendre', Object.assign({}, cohBase(item), {poster_url: selectedPoster.url, border_style: styleCadre(), mode: p.mode}), true);
                 if (!d || d.error) { cohEtat('❌ ' + ((d && d.error) || 'Alignement impossible.')); return; }
                 if (d.url) etendreAppliquer(d);
                 else cohAppliquer(Object.assign({}, p, {zoom: d.zoom, crop_x: d.crop_x, crop_y: d.crop_y, etendre: false}));

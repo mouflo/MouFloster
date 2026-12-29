@@ -438,7 +438,9 @@ def resume_modeles(mesures):
 
     vs = [m["visage"] for m in ms if m.get("visage")]
     # tous tes posters (ou plus de la moitié dès 3) montrent un visage : sinon c'est un groupe, et « le plus grand visage » n'est pas fiable
-    if vs and (len(vs) == len(ms) or (len(ms) >= 3 and len(vs) * 2 > len(ms))):                         # la plupart de tes posters montrent un visage : on aligne sur lui
+    # et ce visage est à peu près au même endroit partout : sinon « le plus grand visage » change de personne d'un poster de groupe à l'autre
+    if vs and (len(vs) == len(ms) or (len(ms) >= 3 and len(vs) * 2 > len(ms))) \
+            and max(v["cx"] for v in vs) - min(v["cx"] for v in vs) <= 0.15:                         # la plupart de tes posters montrent un visage : on aligne sur lui
         cible["visage"] = {"cx": _mediane([v["cx"] for v in vs]), "cy": _mediane([v["cy"] for v in vs]), "h": _mediane([v["h"] for v in vs]),
                            "n": len(vs)}
 

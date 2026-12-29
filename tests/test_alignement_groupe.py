@@ -37,6 +37,10 @@ class VisageDesModeles(unittest.TestCase):
         v = {"cx": 0.5, "cy": 0.3, "w": 0.2, "h": 0.2}
         self.assertIn("visage", C.resume_modeles([self._m(v), self._m(v)]))
 
+    def test_plus_grand_visage_qui_change_de_place_ignore(self):
+        ms = [self._m({"cx": cx, "cy": 0.4, "w": 0.07, "h": 0.065}) for cx in (0.64, 0.35, 0.50)]
+        self.assertNotIn("visage", C.resume_modeles(ms))
+
 
 if __name__ == "__main__":
     unittest.main()
