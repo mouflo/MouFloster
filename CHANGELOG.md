@@ -3,6 +3,9 @@
 La version affichée est « 1.0 » suivie du nombre de mises à jour depuis le passage en 1.0 (et de l'empreinte du commit).
 L'historique d'avant ce fichier se lit dans les commits du dépôt.
 
+## 29 décembre 2026
+- 📏 **Effacer un élément : ligne droite avec Ctrl, comme dans Photoshop.** Touche un premier point, garde Ctrl enfoncé (Maj marche aussi) et touche un second point : le pinceau trace une droite entre les deux. On peut enchaîner plusieurs points pour suivre un contour. Ctrl + clic n'ouvre plus le menu du navigateur sur l'image.
+
 ## 5 décembre 2026
 - ✋ **Le poster se déplace même à 100 % (sans zoom).** Avant, un poster qui remplit déjà le cadre ne pouvait glisser que d'environ 15 px sur un seul axe. Maintenant le glisser au doigt, à la souris et les curseurs poussent l'image dans toutes les directions : le recadrage est utilisé d'abord, puis un décalage libre (`pan_x`, `pan_y`, en fraction du poster complet). Le vide apparu est rempli en flou tout de suite, et « ✨ Inventer le décor qui manque » le remplace par du décor, du côté où il se trouve. Un cadrage conseillé (🎯) ou une mise en page enregistrée repart sans décalage ; « Recentrer » le remet à zéro.
   - Tests : `tests/test_etendre.py` (décalage sans zoom : vide flou, décor ajouté à gauche).

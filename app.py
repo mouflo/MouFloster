@@ -2857,7 +2857,7 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
             <div class="modal-head">
                 <div>
                     <h3>🧽 Effacer un élément</h3>
-                    <div class="modal-sub">Colorie avec le doigt ou la souris ce que tu veux supprimer (logo, texte...), puis clique sur « Effacer ».</div>
+                    <div class="modal-sub">Colorie avec le doigt ou la souris ce que tu veux supprimer (logo, texte...), puis clique sur « Effacer ». Ligne droite : garde Ctrl enfoncé et touche un 2ᵉ point, le trait relie les deux.</div>
                 </div>
                 <button class="modal-close" onclick="closeErase()" aria-label="Fermer">✕</button>
             </div>
@@ -3681,6 +3681,7 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
             mctx.fillStyle = '#000';
             mctx.fillRect(0, 0, canvas.width, canvas.height);
             eraseState.dirty = false;
+            eraseState.lastEnd = null;          // fin du dernier trait (point de départ d'une ligne droite avec Ctrl)
         }
 
         function eraseClearMask() {
@@ -3855,8 +3856,11 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
                 ev.preventDefault();
                 canvas.setPointerCapture(ev.pointerId);
                 eraseState.drawing = true;
-                eraseState.last = erasePoint(ev);
-                eraseStroke(eraseState.last, eraseState.last);
+                const p = erasePoint(ev);
+                // Comme Photoshop : Ctrl (ou Maj) enfoncé → ligne droite depuis la fin du trait précédent
+                const depart = ((ev.ctrlKey || ev.metaKey || ev.shiftKey) && eraseState.lastEnd) ? eraseState.lastEnd : p;
+                eraseStroke(depart, p);
+                eraseState.last = p;
             });
             canvas.addEventListener('pointermove', (ev) => {
                 if (!eraseState.drawing) return;
@@ -3865,9 +3869,10 @@ body.copain #mouSettingsOpen, body.copain #mouLogOpen, body.copain button[onclic
                 eraseStroke(eraseState.last, p);
                 eraseState.last = p;
             });
-            const stop = () => { eraseState.drawing = false; };
+            const stop = () => { if (eraseState.drawing && eraseState.last) eraseState.lastEnd = eraseState.last; eraseState.drawing = false; };
             canvas.addEventListener('pointerup', stop);
             canvas.addEventListener('pointercancel', stop);
+            canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());   // Ctrl + clic ne doit pas ouvrir le menu du navigateur
             document.getElementById('eraseOpen').addEventListener('click', openErase);
             document.getElementById('eraseApply').addEventListener('click', eraseApply);
             document.getElementById('eraseClear').addEventListener('click', () => { eraseClearMask(); eraseStatus(''); });
